@@ -1,0 +1,23 @@
+modLoader = "javafml"
+loaderVersion = "[47,48)"
+license = "All rights reserved"
+
+[[mods]]
+modId = "modbase"
+version = "0.1.0"
+displayName = "Mod Base"
+description = "Proyecto base para Minecraft Java 1.20.1."
+
+[[dependencies.modbase]]
+modId = "forge"
+mandatory = true
+versionRange = "[47.4.5,48)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.modbase]]
+modId = "minecraft"
+mandatory = true
+versionRange = "[1.20.1]"
+ordering = "NONE"
+side = "BOTH"

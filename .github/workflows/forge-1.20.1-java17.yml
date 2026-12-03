@@ -1,0 +1,38 @@
+name: Compilar mod Forge
+
+on:
+  push:
+    branches:
+      - codex/forge-1.20.1-java17
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Obtener el código
+        uses: actions/checkout@v4
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Configurar Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Compilar el mod
+        working-directory: forge-1.20.1-base
+        run: bash ./gradlew --no-daemon build
+
+      - name: Guardar el JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: mod-forge-1.20.1
+          path: forge-1.20.1-base/build/libs/*.jar
+          if-no-files-found: error
