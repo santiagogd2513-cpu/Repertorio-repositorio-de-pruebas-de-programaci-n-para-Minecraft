@@ -1,0 +1,7 @@
+{
+  "item.modbase.orbital_controller": "Controlador orbital",
+  "hud.modbase.aim": "Apunta a una superficie",
+  "hud.modbase.lock": "Clic derecho para fijar el objetivo",
+  "hud.modbase.abort": "ESC · Saltar cinemática",
+  "hud.modbase.title": "AMANECER ORBITAL"
+}

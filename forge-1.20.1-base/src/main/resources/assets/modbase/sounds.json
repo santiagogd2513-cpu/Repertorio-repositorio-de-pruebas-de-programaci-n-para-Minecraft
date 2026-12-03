@@ -1,0 +1,7 @@
+{
+  "orbital_dawn": {
+    "sounds": [
+      { "name": "modbase:orbital_dawn", "stream": true, "attenuation_distance": 0 }
+    ]
+  }
+}
