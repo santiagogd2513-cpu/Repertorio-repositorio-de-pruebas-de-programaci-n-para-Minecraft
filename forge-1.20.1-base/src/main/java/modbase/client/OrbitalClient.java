@@ -5,6 +5,7 @@ import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvent;
@@ -34,10 +35,12 @@ public final class OrbitalClient {
     private static final Minecraft MC = Minecraft.getInstance();
     private static final ResourceLocation SCORE = new ResourceLocation(ModBase.ID, "orbital_dawn");
     private static final double RANGE = 96.0;
-    static final double ORBIT_START = 5.0;
-    static final double ORBIT_END = 17.0;
-    static final double IMPACT = 22.0;
-    static final double END = 30.0;
+    static final double ORBIT_START = 0.65;
+    static final double DESCENT = 120.0;
+    static final double ORBIT_END = 165.0;
+    static final double IMPACT = 167.5;
+    static final double RETURN = 176.0;
+    static final double END = 180.0;
 
     private static BlockHitResult aim;
     private static Sequence active;
@@ -160,7 +163,7 @@ public final class OrbitalClient {
     public static void fov(ViewportEvent.ComputeFov event) {
         if (active != null) {
             double seconds = active.seconds();
-            event.setFOV(Mth.lerp(smooth((seconds - 27) / 3), seconds < 5 ? 62 : 67, event.getFOV()));
+            event.setFOV(Mth.lerp(smooth((seconds - RETURN) / (END - RETURN)), 64, event.getFOV()));
         }
     }
 
@@ -212,6 +215,7 @@ public final class OrbitalClient {
         final Vec3 cross;
         final long started = System.nanoTime();
         private int currentShot = -1;
+        private Vec3 lastGroundPosition;
 
         Sequence(BlockHitResult hit) {
             this.hit = hit;
@@ -242,29 +246,26 @@ public final class OrbitalClient {
             int shot;
             if (time < ORBIT_START) {
                 shot = 0;
-                double t = smooth(time / ORBIT_START);
-                position = launchEye.add(cross.scale(5 * t)).add(0, 7 * t, 0)
-                        .subtract(approach.scale(5 * t));
-                focus = target.add(0, 2 * t, 0);
-                position = safePosition(launchEye, position);
-            } else if (time < ORBIT_END) {
+                position = launchEye;
+                focus = target;
+            } else if (time < ORBIT_END - 2.0) {
                 return;
-            } else if (time < 24) {
+            } else if (time < RETURN) {
+                // Set up the ground view while the descent scene still covers the world.
                 shot = 1;
-                double t = smooth((time - 17) / 7);
-                focus = target.add(0, Mth.lerp(t, 13, 2), 0);
-                position = safePosition(target.add(0, 1.8, 0),
-                        target.add(approach.scale(16 - 4 * t)).add(cross.scale(6 - 10 * t))
-                                .add(0, 5 + 5 * t, 0));
+                double t = smooth((time - ORBIT_END) / (RETURN - ORBIT_END));
+                focus = target;
+                Vec3 desired = target.add(approach.scale(Mth.lerp(t, 12, 5)))
+                        .add(cross.scale(Mth.lerp(t, 6, -4))).add(0, Mth.lerp(t, 5, 2.1), 0);
+                position = visibleGroundPosition(desired);
+                lastGroundPosition = position;
             } else {
                 shot = 2;
-                double t = smooth((time - 24) / 3);
-                double back = smooth((time - 27) / 3);
+                double t = smooth((time - RETURN) / (END - RETURN));
                 Vec3 eye = owner.getEyePosition();
-                focus = target.lerp(eye.add(owner.getLookAngle().scale(24)), back);
-                Vec3 near = target.add(approach.scale(7 - 3 * t)).add(cross.scale(-4 + 7 * t))
-                        .add(0, 3.5 - 1.7 * t, 0);
-                position = safePosition(target.add(0, 1.4, 0), near).lerp(eye, back);
+                Vec3 start = lastGroundPosition == null ? eye : lastGroundPosition;
+                focus = target.lerp(eye.add(owner.getLookAngle().scale(24)), t);
+                position = safePosition(eye, eye.lerp(start, 1 - t));
             }
             float yaw = (float) Math.toDegrees(Math.atan2(focus.z - position.z, focus.x - position.x)) - 90;
             yaw = camera.getYRot() + Mth.wrapDegrees(yaw - camera.getYRot());
@@ -282,7 +283,35 @@ public final class OrbitalClient {
             currentShot = shot;
         }
 
+        private Vec3 visibleGroundPosition(Vec3 desired) {
+            Vec3 eye = owner.getEyePosition();
+            if (!level.hasChunkAt(hit.getBlockPos())) {
+                return eye;
+            }
+            Vec3 direction = desired.subtract(target);
+            for (double scale : new double[]{1.0, 0.72, 0.48, 0.30}) {
+                Vec3 position = safePosition(target, target.add(direction.scale(scale)));
+                if (position.distanceToSqr(target) > 1.0 && loadedLine(target, position)) {
+                    return position;
+                }
+            }
+            return eye;
+        }
+
+        private boolean loadedLine(Vec3 start, Vec3 end) {
+            int steps = Math.max(1, Mth.ceil(start.distanceTo(end) * 2));
+            for (int i = 0; i <= steps; i++) {
+                if (!level.hasChunkAt(BlockPos.containing(start.lerp(end, i / (double) steps)))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         private Vec3 safePosition(Vec3 anchor, Vec3 desired) {
+            if (!loadedLine(anchor, desired)) {
+                return anchor;
+            }
             BlockHitResult obstacle = level.clip(new ClipContext(anchor, desired, ClipContext.Block.VISUAL,
                     ClipContext.Fluid.NONE, owner));
             if (obstacle.getType() != HitResult.Type.BLOCK) {

@@ -1,24 +1,29 @@
 package modbase.client;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.BufferUploader;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.math.Axis;
 import modbase.ModBase;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
+import org.lwjgl.opengl.GL11;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Random;
 
 final class OrbitScene {
     private static final ResourceLocation PLANET = new ResourceLocation(ModBase.ID, "textures/gui/planet.png");
+    private static final ResourceLocation CLOUDS = new ResourceLocation(ModBase.ID, "textures/gui/orbital_clouds.png");
+    private static final int PLANET_TEXTURE_SIZE = 576;
     private static final Vec3 SUN = new Vec3(-0.72, 0.71, -0.48).normalize();
     private static final int CERAMIC = 0xA2A9B2;
     private static final int TITANIUM = 0x606D7E;
@@ -26,81 +31,214 @@ final class OrbitScene {
     private static final int LIGHT = 0x79DCFF;
     private static final List<Panel> CHASSIS = chassis();
     private static final List<Star> STARS = stars();
+    private static final double NEAR = 0.34;
+    private static final Shot[] SHOTS = {
+            new Shot(0, 10, -0.94, -0.32, 0.44, 0.30, -0.36, 3.3, 5.1, 0.27, 0.54),
+            new Shot(10, 23, 0.84, 0.29, -0.44, -0.20, 0.31, 4.3, 6.1, 0.72, 0.45),
+            new Shot(23, 40, -0.49, 0.21, 0.23, 0.11, -0.20, 4.5, 14.1, 0.37, 0.51),
+            new Shot(40, 56, -0.26, 0.75, 0.46, 0.11, 0.15, 11.7, 8.5, 0.48, 0.62),
+            new Shot(56, 74, 1.14, 2.35, 0.19, -0.26, -0.10, 7.3, 9.0, 0.55, 0.42),
+            new Shot(74, 91, 2.35, 3.95, -0.26, -0.38, 0.15, 9.0, 12.7, 0.46, 0.52),
+            new Shot(91, 106, -2.32, -1.09, -0.38, 0.33, -0.20, 12.7, 6.1, 0.52, 0.66),
+            new Shot(106, 120, -1.09, -0.36, 0.33, 0.12, 0.12, 6.1, 11.6, 0.61, 0.49)
+    };
 
     private OrbitScene() {}
 
     static void render(GuiGraphics gui, double time) {
+        if (time >= OrbitalClient.DESCENT) {
+            descent(gui, time - OrbitalClient.DESCENT);
+            return;
+        }
+        Shot shot = SHOTS[SHOTS.length - 1];
+        for (Shot candidate : SHOTS) {
+            if (time < candidate.end) {
+                shot = candidate;
+                break;
+            }
+        }
+        double progress = Mth.clamp((time - shot.start) / (shot.end - shot.start), 0, 1);
+        double reveal = OrbitalClient.smooth(time / 40);
+        drawSky(gui, time, 1.36 - 0.15 * reveal, 0.41 + 0.12 * reveal, 1.04 - 0.09 * reveal);
+
+        double lock = OrbitalClient.smooth((time - 83) / 35);
+        var mesh = new ArrayList<>(CHASSIS);
+        float[] tilts = new float[3];
+        for (int ring = 0; ring < tilts.length; ring++) {
+            double phase = ring * 1.79 + time * (0.32 - ring * 0.078);
+            tilts[ring] = (float) (Math.sin(phase) * (1 - lock) * 0.74);
+            addRing(mesh, ringRadius(ring), ringDepth(ring), phase, tilts[ring], lock);
+        }
+        addLens(mesh, lock);
+        drawShip(gui, mesh, shot, progress, tilts);
+    }
+
+    private static void drawSky(GuiGraphics gui, double time, double size, double centerX, double centerY) {
         int width = gui.guiWidth();
         int height = gui.guiHeight();
-        double reveal = OrbitalClient.smooth(time / 5.5);
-        gui.fillGradient(0, 0, width, height, 0xFF020309, 0xFF101829);
+        gui.fillGradient(0, 0, width, height, 0xFF020308, 0xFF0C1727);
         for (Star star : STARS) {
-            int x = (int) (star.x * width);
+            int x = (int) ((star.x + time * 0.0009) % 1 * width);
             int y = (int) (star.y * height);
             gui.fill(x, y, x + 1, y + 1, star.color);
         }
 
-        int diameter = (int) (height * (1.50 - 0.29 * reveal));
-        int px = (int) (width * (0.28 + reveal * 0.25)) - diameter / 2;
-        int py = (int) (height * (0.94 + 0.12 * reveal)) - diameter / 2;
+        int diameter = (int) (height * size);
+        int x = (int) (width * centerX) - diameter / 2;
+        int y = (int) (height * centerY) - diameter / 2;
         RenderSystem.enableBlend();
-        gui.blit(PLANET, px, py, diameter, diameter, 0, 0, 448, 448, 448, 448);
+        gui.blit(PLANET, x, y, diameter, diameter, 0, 0, PLANET_TEXTURE_SIZE, PLANET_TEXTURE_SIZE,
+                PLANET_TEXTURE_SIZE, PLANET_TEXTURE_SIZE);
+        var pose = gui.pose();
+        pose.pushPose();
+        pose.translate(x + diameter / 2.0, y + diameter / 2.0, 0);
+        pose.mulPose(Axis.ZP.rotationDegrees((float) (time * 0.11)));
+        pose.translate(-x - diameter / 2.0, -y - diameter / 2.0, 0);
+        gui.blit(CLOUDS, x, y, diameter, diameter, 0, 0, PLANET_TEXTURE_SIZE, PLANET_TEXTURE_SIZE,
+                PLANET_TEXTURE_SIZE, PLANET_TEXTURE_SIZE);
+        pose.popPose();
         gui.flush();
-
-        double lock = OrbitalClient.smooth((time - 5) / 5.2);
-        var mesh = new ArrayList<>(CHASSIS);
-        for (int ring = 0; ring < 3; ring++) {
-            double phase = ring * 1.79 + time * (0.50 - ring * 0.16);
-            addRing(mesh, 2.38 + ring * 0.36, ring * 0.72 - 0.88, phase * (1 - lock),
-                    Math.sin(phase) * (1 - lock) * 0.78, lock);
-        }
-        addLens(mesh, lock);
-        drawShip(gui, mesh, time, reveal);
     }
 
-    private static void drawShip(GuiGraphics gui, List<Panel> mesh, double time, double reveal) {
-        double yaw = -0.68 + reveal * 1.25 + Math.sin(time * 0.3) * 0.14;
-        double pitch = 0.34 - 0.47 * reveal;
-        double roll = -0.29 + 0.43 * reveal;
-        double depth = 5.0 + 8.8 * reveal;
-        double centerX = gui.guiWidth() * (0.37 + reveal * 0.12);
-        double centerY = gui.guiHeight() * (0.58 - reveal * 0.15);
-        double lens = gui.guiHeight() * 1.15;
-        var projections = new ArrayList<Projected>(mesh.size());
-        for (Panel panel : mesh) {
-            Vec3 a = move(panel.a, yaw, pitch, roll, depth);
-            Vec3 b = move(panel.b, yaw, pitch, roll, depth);
-            Vec3 c = move(panel.c, yaw, pitch, roll, depth);
-            Vec3 d = move(panel.d, yaw, pitch, roll, depth);
-            if (Math.min(Math.min(a.z, b.z), Math.min(c.z, d.z)) < 0.27) {
-                continue;
-            }
-            Vec3 normal = b.subtract(a).cross(c.subtract(a)).normalize();
-            double light = Math.abs(normal.dot(SUN));
-            double rim = Math.pow(1 - Math.abs(normal.z), 2) * 0.19;
-            int rgba = panel.emissive ? (0xFF000000 | panel.color)
-                    : shade(panel.color, 0.31 + light * 0.72 + rim, light);
-            projections.add(new Projected(project(a, centerX, centerY, lens), project(b, centerX, centerY, lens),
-                    project(c, centerX, centerY, lens), project(d, centerX, centerY, lens),
-                    (a.z + b.z + c.z + d.z) * 0.25, rgba));
-        }
-        projections.sort(Comparator.comparingDouble(Projected::distance).reversed());
+    private static void descent(GuiGraphics gui, double time) {
+        double progress = Mth.clamp(time / (OrbitalClient.ORBIT_END - OrbitalClient.DESCENT), 0, 1);
+        double dive = Math.pow(progress, 1.6);
+        int width = gui.guiWidth();
+        int height = gui.guiHeight();
+        drawSky(gui, time + 120, 1.22 + dive * 7.0, 0.51 + 0.10 * dive, 0.96 + .28 * dive);
+
+        BufferBuilder buffer = Tesselator.getInstance().getBuilder();
+        var matrix = gui.pose().last().pose();
+        double swing = Math.sin(time * 0.14);
+        double x = width * (0.71 + 0.15 * swing);
+        double y = height * (0.74 - 0.27 * dive);
+        var head = new Vec3(x, y, 0);
+        var tail = new Vec3(-width * 0.28, height * (0.10 + swing * 0.12), 0);
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
         RenderSystem.disableDepthTest();
         RenderSystem.disableCull();
         RenderSystem.setShader(GameRenderer::getPositionColorShader);
-        var matrix = gui.pose().last().pose();
-        var buffer = Tesselator.getInstance().getBuilder();
-        buffer.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
-        for (Projected face : projections) {
-            OrbitalVisuals.vertex(buffer, matrix, face.a, face.color);
-            OrbitalVisuals.vertex(buffer, matrix, face.b, face.color);
-            OrbitalVisuals.vertex(buffer, matrix, face.c, face.color);
-            OrbitalVisuals.vertex(buffer, matrix, face.d, face.color);
+        buffer.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
+        for (int band = 0; band < 6; band++) {
+            double r = (7 - band) * (0.7 + dive * 1.5);
+            int color = OrbitalVisuals.color(band > 3 ? 0xD9F9FF : 0x3FA7FF, 25 + band * 15);
+            OrbitalVisuals.vertex(buffer, matrix, tail.add(0, -r * 3, 0), color);
+            OrbitalVisuals.vertex(buffer, matrix, tail.add(0, r * 3, 0), color);
+            OrbitalVisuals.vertex(buffer, matrix, head, color);
         }
         BufferUploader.drawWithShader(buffer.end());
         RenderSystem.enableCull();
         RenderSystem.enableDepthTest();
         RenderSystem.disableBlend();
+
+        // The stronger atmospheric veil starts only late in the descent.
+        double atmosphere = OrbitalClient.smooth((progress - 0.64) / 0.36);
+        if (atmosphere > 0) {
+            gui.fillGradient(0, 0, width, height, OrbitalVisuals.color(0x34577A, atmosphere * 86),
+                    OrbitalVisuals.color(0x93B6CF, atmosphere * 135));
+        }
+    }
+
+    private static void drawShip(GuiGraphics gui, List<Panel> mesh, Shot shot, double t, float[] tilts) {
+        double yaw = Mth.lerp(t, shot.yawStart, shot.yawEnd);
+        double pitch = Mth.lerp(t, shot.pitchStart, shot.pitchEnd);
+        double depth = Mth.lerp(t, shot.depthStart, shot.depthEnd);
+        double centerX = gui.guiWidth() * Mth.lerp(t, shot.xStart, shot.xEnd);
+        double centerY = gui.guiHeight() * (0.47 + Math.sin(t * Math.PI) * 0.075);
+        double lens = gui.guiHeight() * 1.05;
+        Vec3 sunlight = SUN.zRot((float) -shot.roll).xRot((float) -pitch).yRot((float) -yaw);
+        var matrix = gui.pose().last().pose();
+        var buffer = Tesselator.getInstance().getBuilder();
+
+        // The GUI color has already been composed. Use a fresh depth buffer for the station.
+        RenderSystem.depthMask(true);
+        RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+        RenderSystem.enableDepthTest();
+        RenderSystem.disableCull();
+        RenderSystem.disableBlend();
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+        buffer.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
+        Vec3[] polygon = new Vec3[4];
+        Vec3[] clipped = new Vec3[8];
+        for (Panel face : mesh) {
+            polygon[0] = move(face.a, yaw, pitch, shot.roll, depth);
+            polygon[1] = move(face.b, yaw, pitch, shot.roll, depth);
+            polygon[2] = move(face.c, yaw, pitch, shot.roll, depth);
+            polygon[3] = move(face.d, yaw, pitch, shot.roll, depth);
+            int count = clipNear(polygon, clipped);
+            if (count < 3) {
+                continue;
+            }
+
+            Vec3 normal = face.b.subtract(face.a).cross(face.c.subtract(face.a)).normalize();
+            double light = Math.max(0, normal.dot(sunlight));
+            if (light > 0 && !face.emissive) {
+                light *= ringShadow(face.a.add(face.b).add(face.c).add(face.d).scale(0.25), sunlight, tilts);
+            }
+            Vec3 facing = normal.yRot((float) yaw).xRot((float) pitch).zRot((float) shot.roll);
+            double rim = Math.pow(1 - Math.abs(facing.z), 3) * 0.28 * light;
+            int color = face.emissive ? 0xFF000000 | face.color
+                    : shade(face.color, 0.24 + light * 0.87 + rim, light);
+            Vec3 first = project(clipped[0], centerX, centerY, lens);
+            for (int index = 1; index + 1 < count; index++) {
+                OrbitalVisuals.vertex(buffer, matrix, first, color);
+                OrbitalVisuals.vertex(buffer, matrix, project(clipped[index], centerX, centerY, lens), color);
+                OrbitalVisuals.vertex(buffer, matrix, project(clipped[index + 1], centerX, centerY, lens), color);
+            }
+        }
+        var rendered = buffer.endOrDiscardIfEmpty();
+        if (rendered != null) {
+            BufferUploader.drawWithShader(rendered);
+        }
+        RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+        RenderSystem.enableCull();
+        RenderSystem.enableDepthTest();
+    }
+
+    private static double ringShadow(Vec3 surface, Vec3 sunlight, float[] tilts) {
+        double illumination = 1;
+        for (int ring = 0; ring < tilts.length; ring++) {
+            Vec3 ray = sunlight.xRot(-tilts[ring]);
+            if (Math.abs(ray.z) < 0.001) {
+                continue;
+            }
+            Vec3 local = surface.xRot(-tilts[ring]);
+            double distance = (ringDepth(ring) - local.z) / ray.z;
+            if (distance < 0.36) {
+                continue;
+            }
+            double radius = Math.hypot(local.x + ray.x * distance, local.y + ray.y * distance);
+            double edge = radius - ringRadius(ring);
+            double inner = OrbitalClient.smooth((edge + 0.31) / 0.075);
+            double outer = OrbitalClient.smooth((0.19 - edge) / 0.075);
+            illumination *= 1 - 0.70 * inner * outer;
+        }
+        return illumination;
+    }
+
+    private static double ringRadius(int index) {
+        return 2.38 + index * 0.36;
+    }
+
+    private static double ringDepth(int index) {
+        return index * 0.72 - 0.88;
+    }
+
+    private static int clipNear(Vec3[] polygon, Vec3[] output) {
+        Vec3 previous = polygon[polygon.length - 1];
+        int count = 0;
+        for (Vec3 current : polygon) {
+            boolean inside = current.z >= NEAR;
+            if (inside != (previous.z >= NEAR)) {
+                output[count++] = previous.lerp(current, (NEAR - previous.z) / (current.z - previous.z));
+            }
+            if (inside) {
+                output[count++] = current;
+            }
+            previous = current;
+        }
+        return count;
     }
 
     private static Vec3 move(Vec3 v, double yaw, double pitch, double roll, double depth) {
@@ -109,7 +247,7 @@ final class OrbitScene {
 
     private static Vec3 project(Vec3 point, double centerX, double centerY, double lens) {
         double scale = lens / point.z;
-        return new Vec3(centerX + point.x * scale, centerY - point.y * scale, 0);
+        return new Vec3(centerX + point.x * scale, centerY - point.y * scale, -512 * (1 - NEAR / point.z));
     }
 
     private static int shade(int rgb, double light, double warmth) {
@@ -128,9 +266,13 @@ final class OrbitScene {
             double front = z - 0.17;
             double back = z + 0.17;
             int material = s % 8 < 5 ? CERAMIC : TITANIUM;
-            ringPanel(mesh, inner, outer, front, front, a, b, tilt, material, false);
+            ringPanel(mesh, inner, outer, front, front, b, a, tilt, material, false);
+            if (s % 4 == 0) {
+                ringPanel(mesh, outer - 0.033, outer - 0.017, front - 0.005, front - 0.005,
+                        b - 0.012, a + 0.012, tilt, 0xAF744A, false);
+            }
             ringPanel(mesh, inner, outer, back, back, a, b, tilt, TITANIUM, false);
-            ringPanel(mesh, outer, outer, front, back, a, b, tilt, DARK, false);
+            ringPanel(mesh, outer, outer, front, back, b, a, tilt, DARK, false);
             ringPanel(mesh, inner, inner, front, back, a, b, tilt, TITANIUM, false);
             if (s % 4 < 2) {
                 int blue = lock > 0.8 ? LIGHT : 0x357997;
@@ -141,14 +283,14 @@ final class OrbitScene {
     }
 
     private static void addLens(List<Panel> mesh, double lock) {
-        int center = shade(0x72DAFF, 0.36 + 1.02 * lock, 0.02) & 0xFFFFFF;
+        int center = shade(0x77BED9, 0.27 + 0.92 * lock, 0.02) & 0xFFFFFF;
         for (int i = 0; i < 48; i++) {
             double a = i * Math.PI / 24;
             double b = (i + 1) * Math.PI / 24;
             ringPanel(mesh, 0.0, 0.70, -1.01, -0.95, a, b, 0, center, true);
             ringPanel(mesh, 0.70, 0.90, -0.95, -0.84, a, b, 0,
                     shade(0x2D87B8, 0.5 + lock + 0.13 * Math.sin(i * 0.28), 0) & 0xFFFFFF, true);
-            ringPanel(mesh, 0.90, 1.11, -0.84, -0.68, a, b, 0, TITANIUM, false);
+            ringPanel(mesh, 0.90, 1.11, -0.84, -0.68, b, a, 0, TITANIUM, false);
         }
     }
 
@@ -196,12 +338,12 @@ final class OrbitScene {
         Vec3 f = new Vec3(X, y, Z);
         Vec3 g = new Vec3(X, Y, Z);
         Vec3 h = new Vec3(x, Y, Z);
-        mesh.add(new Panel(a, b, c, d, rgb, false));
-        mesh.add(new Panel(e, h, g, f, rgb, false));
-        mesh.add(new Panel(a, d, h, e, rgb, false));
-        mesh.add(new Panel(b, f, g, c, rgb, false));
-        mesh.add(new Panel(d, c, g, h, rgb, false));
-        mesh.add(new Panel(a, e, f, b, rgb, false));
+        mesh.add(new Panel(d, c, b, a, rgb, false));
+        mesh.add(new Panel(f, g, h, e, rgb, false));
+        mesh.add(new Panel(e, h, d, a, rgb, false));
+        mesh.add(new Panel(c, g, f, b, rgb, false));
+        mesh.add(new Panel(h, g, c, d, rgb, false));
+        mesh.add(new Panel(b, f, e, a, rgb, false));
     }
 
     private static List<Star> stars() {
@@ -216,5 +358,6 @@ final class OrbitScene {
 
     private record Star(double x, double y, int color) {}
     private record Panel(Vec3 a, Vec3 b, Vec3 c, Vec3 d, int color, boolean emissive) {}
-    private record Projected(Vec3 a, Vec3 b, Vec3 c, Vec3 d, double distance, int color) {}
+    private record Shot(double start, double end, double yawStart, double yawEnd, double pitchStart, double pitchEnd,
+                        double roll, double depthStart, double depthEnd, double xStart, double xEnd) {}
 }

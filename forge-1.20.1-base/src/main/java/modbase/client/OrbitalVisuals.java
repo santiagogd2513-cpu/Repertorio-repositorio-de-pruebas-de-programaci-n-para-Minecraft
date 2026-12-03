@@ -58,46 +58,20 @@ final class OrbitalVisuals {
 
     private static void impact(BufferBuilder buffer, Matrix4f matrix, Vec3 origin, Vec3 normal,
                                Vec3 tangent, Vec3 bitangent, double age) {
-        double beam = Math.max(0, 1 - age / 0.64);
+        double beam = 1 - OrbitalClient.smooth(age / 3.4);
         if (beam > 0) {
             Vec3 bottom = origin.add(normal.scale(0.015));
             Vec3 top = bottom.add(0.65, 72, -0.45);
-            cylinder(buffer, matrix, bottom, top, 0.94 * beam, color(0x38A8FF, 115 * beam));
-            cylinder(buffer, matrix, bottom, top, 0.33 * beam, color(0x83DEFF, 210 * beam));
-            cylinder(buffer, matrix, bottom, top, 0.105 * beam, color(0xEAFDFF, 255));
-        }
-        if (age < 2.0) {
-            double expansion = 0.25 + 3.0 * (1 - Math.exp(-2.2 * age));
-            int alpha = (int) (165 * (1 - age / 2));
-            ring(buffer, matrix, origin.add(normal.scale(0.14 + age * 0.18)), tangent, bitangent,
-                    expansion - 0.08, expansion + 0.10, color(0x8BD8FF, alpha), 0.08);
+            cylinder(buffer, matrix, bottom, top, 0.64 * beam, color(0x38A8FF, 81 * beam));
+            cylinder(buffer, matrix, bottom, top, 0.24 * beam, color(0x83DEFF, 155 * beam));
+            cylinder(buffer, matrix, bottom, top, 0.075 * beam, color(0xEAFDFF, 237 * beam));
         }
 
-        double cooling = Math.exp(-age * 0.65);
-        int heat = color(age < 0.25 ? 0xF6F6DD : (age < 1.6 ? 0xFFB755 : 0xA94D22),
-                45 + 158 * cooling);
+        double cooling = Math.exp(-age * 0.34);
+        int heat = color(age < 0.7 ? 0xE8F8ED : 0xF9A355, 204 * cooling);
         Vec3 raised = origin.add(normal.scale(0.004));
-        ring(buffer, matrix, raised, tangent, bitangent, 0.31, 0.59, heat, 0.09);
-        ring(buffer, matrix, origin, tangent, bitangent, 0.13, 0.75, color(0x261C23, 145), 0.10);
-        if (age < 3.2) {
-            sparks(buffer, matrix, raised, normal, tangent, bitangent, age);
-        }
-    }
-
-    private static void sparks(BufferBuilder buffer, Matrix4f matrix, Vec3 origin, Vec3 normal,
-                               Vec3 tangent, Vec3 bitangent, double age) {
-        for (int i = 0; i < 28; i++) {
-            double angle = i * 2.39996;
-            double speed = 0.33 + (i % 7) * 0.19;
-            double height = 0.04 + Math.max(0, age * (0.95 + (i % 5) * 0.24) - age * age * 0.73);
-            Vec3 point = origin.add(normal.scale(height)).add(tangent.scale(Math.cos(angle) * speed * age))
-                    .add(bitangent.scale(Math.sin(angle) * speed * age));
-            double edge = 0.018 + (i % 3) * 0.006;
-            Vec3 a = tangent.scale(edge);
-            Vec3 b = normal.scale(edge * 1.9);
-            quad(buffer, matrix, point.subtract(a), point.add(b), point.add(a), point.subtract(b),
-                    color(i % 4 == 0 ? 0xAFE9FF : 0xFFAA61, 225 * (1 - age / 3.2)));
-        }
+        ring(buffer, matrix, raised, tangent, bitangent, 0.30, 0.65, heat, 0.08);
+        ring(buffer, matrix, origin, tangent, bitangent, 0.69, 0.83, color(0xCC7342, 115 * cooling), 0.09);
     }
 
     private static void cylinder(BufferBuilder buffer, Matrix4f matrix, Vec3 bottom, Vec3 top,
@@ -146,22 +120,22 @@ final class OrbitalVisuals {
         int width = gui.guiWidth();
         int height = gui.guiHeight();
         if (seconds >= OrbitalClient.ORBIT_START && seconds < OrbitalClient.ORBIT_END) {
-            OrbitScene.render(gui, seconds - OrbitalClient.ORBIT_START);
+            OrbitScene.render(gui, seconds);
         }
         double elapsed = seconds - OrbitalClient.IMPACT;
-        if (elapsed >= 0 && elapsed < 0.65) {
-            int veil = color(0xA9DEFF, 99 * Math.exp(-elapsed * 8));
+        if (elapsed >= 0 && elapsed < 3.4) {
+            int veil = color(0xA9DEFF, 26 * (1 - OrbitalClient.smooth(elapsed / 3.4)));
             gui.fill(0, 0, width, height, veil);
         }
         double transition = Math.max(fadeAt(seconds, OrbitalClient.ORBIT_START), fadeAt(seconds, OrbitalClient.ORBIT_END));
         if (transition > 0) {
             gui.fill(0, 0, width, height, color(0x02040A, 255 * transition));
         }
-        double bars = OrbitalClient.smooth(seconds / 0.45) * OrbitalClient.smooth((30 - seconds) / 1.3);
+        double bars = OrbitalClient.smooth(seconds / 0.45) * OrbitalClient.smooth((OrbitalClient.END - seconds) / 1.3);
         int bar = (int) (height * 0.12 * bars);
         gui.fill(0, 0, width, bar, 0xFF020307);
         gui.fill(0, height - bar, width, height, 0xFF020307);
-        if (bar > 12 && seconds < 28.5) {
+        if (bar > 12 && seconds < OrbitalClient.END - 1.5) {
             var font = Minecraft.getInstance().font;
             gui.drawString(font, Component.translatable("hud.modbase.title"), 10, height - bar + 5, 0xA8BCC8, false);
             var skip = Component.translatable("hud.modbase.abort");

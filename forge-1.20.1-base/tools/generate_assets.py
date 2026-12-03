@@ -88,7 +88,7 @@ def texture_and_model():
 
 
 def planet():
-    size = 448
+    size = 576
     axis = (np.arange(size) - (size - 1) / 2) / (size * .426)
     x, y = np.meshgrid(axis, -axis)
     radius = np.hypot(x, y)
@@ -120,7 +120,6 @@ def planet():
         clouds += weight * layer
     bands = .13 * np.sin(latitude * 23 + 2.5 * np.sin(longitude * 4))
     opaque = np.clip((clouds + bands - .61) * 2.5, 0, .85)
-    surface = surface * (1 - opaque[..., None]) + opaque[..., None] * [.79, .85, .92]
 
     diffuse = np.maximum(0, x * -.72 + y * .61 + z * .34)
     lit = np.minimum(1, diffuse * .94 + .095)
@@ -132,81 +131,101 @@ def planet():
     alpha = np.where(radius <= 1, np.clip((1.006 - radius) * 187, 0, 1),
                      limb * (.17 + .83 * np.clip(y - .30 * x, 0, 1)))
     im = Image.fromarray(np.clip(np.dstack([surface, alpha]) * 255, 0, 255).astype("uint8"))
-    im = im.quantize(96, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
     im.save(ASSETS / "textures/gui/planet.png", optimize=True)
+    cloud_light = (.22 + .78 * diffuse)[..., None] * np.array([.87, .93, 1.0])
+    cloud_alpha = opaque * np.clip((.985 - radius) * 45, 0, 1)
+    cloud_img = Image.fromarray(np.clip(np.dstack([cloud_light, cloud_alpha]) * 255, 0, 255).astype("uint8"))
+    cloud_img.save(ASSETS / "textures/gui/orbital_clouds.png", optimize=True)
 
 
 def soundtrack():
-    rate = 44100
-    time = np.arange(rate * 30) / rate
-    channels = np.zeros((time.size, 2), dtype=np.float32)
-
-    def smooth_at(x, edge=.06):
-        v = np.clip(x / edge, 0, 1)
-        return v * v * (3 - 2 * v)
-
-    def fade(start, end, ramp=.2):
-        return smooth_at(time - start, ramp) * smooth_at(end - time, ramp)
-
-    pink = np.interp(np.arange(time.size), np.arange(0, time.size, 68),
-                     RNG.normal(0, 1, len(np.arange(0, time.size, 68))))
-    sand = RNG.normal(0, 1, time.size)
-    wind = np.interp(np.arange(time.size), np.arange(0, time.size, 380),
-                     RNG.normal(0, 1, len(np.arange(0, time.size, 380))))
-
-    def add(signal, pan=0.0):
-        channels[:, 0] += signal * np.sqrt((1 - pan) * .5)
-        channels[:, 1] += signal * np.sqrt((1 + pan) * .5)
-
-    def ring(at, frequency, decay, gain, pan=0.0):
-        t = time - at
-        tone = np.sin(2 * np.pi * frequency * t) + .19 * np.sin(2 * np.pi * frequency * 2.68 * t)
-        add(tone * np.exp(-np.maximum(0, t) / decay) * smooth_at(t, .008) * gain, pan)
-
-    ground = fade(0, 5, .20) + .76 * fade(17, 21.55, .26) + .8 * fade(24.3, 30, .6)
-    ripple = (.66 + .19 * np.sin(2 * np.pi * time * .38) + .15 * np.sin(2 * np.pi * time * .83))
-    add((wind * .024 + sand * .003) * ground * (.65 + .35 * ripple), -.25)
-    add((pink * .014 + sand * .007) * ground * ripple, .27)
-
-    ring(.018, 134, .023, .14)
-    ring(.10, 520, .12, .092, -.10)
-    ring(.23, 784, .18, .083, .10)
-    bed = fade(5, 16.5, .65)
-    add((np.sin(2 * np.pi * (51 * time + .16 * np.sin(time * 3))) * .054 + wind * .009) * bed)
-    add(np.sin(2 * np.pi * 152.3 * time) * bed * .016, -.43)
-    align = np.clip((time - 10) / 5.8, 0, 1)
-    for i, (freq, pan) in enumerate(((170, -.62), (229, .53), (318, .07))):
-        shift = np.maximum(time - 10, 0)
-        gliss = freq * shift + (220 - freq) * np.minimum(shift, 5.8) ** 2 / 11.6
-        gliss += np.maximum(0, shift - 5.8) * (220 - freq)
-        add(np.sin(2 * np.pi * gliss + i * .71) * fade(10 + i * .22, 16.44, .35)
-            * (.018 + .015 * align), pan)
-    ring(15.97, 451, .055, .08, -.15)
-    ring(16.0, 127, .094, .11, .15)
-    for i, f in enumerate((110.0, 164.8, 246.94)):
-        add(np.sin(2 * np.pi * f * time + .21 * np.sin(time * (.9 + i))) *
-            fade(6.7 + .4 * i, 15.3 + i * .2, 1.3) * .014, -.30 + i * .30)
-
-    pulse = np.maximum(time - 22.0, 0)
-    add((sand * .11 + np.sin(2 * np.pi * (970 * pulse - 360 * pulse ** 2)) * .12)
-        * smooth_at(time - 22, .002) * np.exp(-pulse * 23), .06)
-    for delay, gain, pan in ((.22, .59, 0), (.61, .20, -.66), (.95, .13, .71), (1.31, .072, -.40)):
-        local = np.maximum(time - 22 - delay, 0)
-        envelope = smooth_at(time - 22 - delay, .035) * np.exp(-local * 3.8)
-        bass = np.sin(2 * np.pi * (54 * local + 3.2 * np.log1p(25 * local)))
-        mid = np.sin(2 * np.pi * (175 * local - 15 * local ** 2))
-        add(envelope * gain * (.49 * bass + .24 * mid + .19 * wind + .11 * pink + .09 * sand), pan)
-
-    for i in range(22):
-        at = 23.22 + RNG.random() * 4.2
-        ring(at, 350 + RNG.random() * 1200, .014 + RNG.random() * .027,
-             .014 + RNG.random() * .019, RNG.uniform(-.6, .6))
-    ring(29.35, 294, .20, .074)
+    rate = 32000
+    duration = 180
+    shots = [0.65, 10, 23, 40, 56, 74, 91, 106, 120, 165]
+    chords = [(55.0, 82.41, 130.81), (46.25, 69.30, 110.0),
+              (49.0, 73.42, 116.54), (41.20, 61.74, 98.0)]
     out = ASSETS / "sounds/orbital_dawn.ogg"
-    pcm = (np.clip(channels * 1.22, -1, 1) * 32767).astype("<i2")
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "s16le", "-ar", str(rate), "-ac", "2",
-                    "-i", "pipe:0", "-c:a", "libvorbis", "-q:a", "3", str(out)],
-                   input=pcm.tobytes(), check=True)
+    command = ["ffmpeg", "-y", "-v", "error", "-f", "s16le", "-ar", str(rate), "-ac", "2",
+               "-i", "pipe:0", "-c:a", "libvorbis", "-q:a", "-1", str(out)]
+    with subprocess.Popen(command, stdin=subprocess.PIPE) as encoder:
+        for start in range(0, duration, 5):
+            time = start + np.arange(rate * 5, dtype=np.float64) / rate
+            stereo = np.zeros((time.size, 2), dtype=np.float64)
+
+            def ramp(a, b):
+                t = np.clip((time - a) / (b - a), 0, 1)
+                return t * t * (3 - 2 * t)
+
+            def window(a, b, attack, release):
+                return ramp(a, a + attack) * (1 - ramp(b - release, b))
+
+            def tone(frequency, phase=0):
+                return np.sin(2 * np.pi * frequency * time + phase)
+
+            def add(signal, pan=0):
+                stereo[:, 0] += signal * np.sqrt((1 - pan) * 0.5)
+                stereo[:, 1] += signal * np.sqrt((1 + pan) * 0.5)
+
+            def note(at, frequency, decay, gain, pan=0):
+                if at < start - 7 * decay or at > start + 5:
+                    return
+                tau = np.maximum(0, time - at)
+                ring = np.sin(2 * np.pi * (frequency * tau + .28 * np.sin(67 * tau)))
+                ring += .14 * np.sin(2 * np.pi * frequency * 2.31 * tau)
+                add(ring * ramp(at, at + 0.011) * np.exp(-tau / decay) * gain, pan)
+
+            atmo = np.sum([tone(f, phase) for f, phase in
+                           [(24.3, .2), (44.7, 1.4), (69.7, .5), (94.9, 2.6),
+                            (144.1, .7), (249.2, .9), (355.9, .2), (458.7, 2.1)]], axis=0) / 8
+            note(.025, 206, .055, .16)
+            note(.16, 587, .19, .13, -.16)
+
+            for i, at in enumerate(shots):
+                end = shots[i + 1] if i + 1 < len(shots) else duration
+                if end < start or at > start + 5:
+                    continue
+                enter = window(at, end, .30, 1.10)
+                if at < 120:
+                    motor = tone(46.8 + i * 2.9, .40 * tone(.21 + i * .027))
+                    motor += .25 * tone(161 + i * 8, .55 * tone(.9 + .07 * i))
+                    gain = .080 if i in (0, 1, 4, 6, 7) else .025
+                    add(enter * (motor * gain + atmo * .020), (-1) ** i * .54)
+                    for part in range(4):
+                        note(at + .35 + part * .43, 252 + i * 49 + part * 27, .21,
+                             .040 / (1 + .25 * part), (-1) ** part * .51)
+
+            for i, at in enumerate(range(5, 165, 10)):
+                end = at + 15
+                if end < start or at > start + 5:
+                    continue
+                envelope = window(at, end, 2.0, 4.8)
+                for voice, frequency in enumerate(chords[i % len(chords)]):
+                    detune = .40 * tone(.017 * (voice + 1), i)
+                    add(tone(frequency, detune) * envelope * (.033 - voice * .004), (voice - 1) * .54)
+                for beat in (0, 1.35, 4.10, 6.8):
+                    note(at + beat, chords[i % len(chords)][2] * 2, .61, .020, .30)
+
+            for i, at in enumerate((120, 129, 137.5, 148.5, 155)):
+                end = at + 11
+                whoosh = window(at, end, 1.85, 2.5)
+                motion = tone(84 + i * 6, 1.07 * tone(.58 + i * .08))
+                add(whoosh * (.041 * motion + .065 * atmo), (i % 3 - 1) * .48)
+            note(120.02, 342, .66, .11, .32)
+            add(window(157, 169, 4, 2) * atmo * .12)
+            add(window(165, 180, .4, 1.8) * atmo * .03, .19)
+            for delay, decay, gain, pan in ((0, 1.15, .19, 0), (.34, .95, .1, -.59),
+                                           (.67, 1.4, .068, .62), (1.1, .82, .045, -.38)):
+                note(167.5 + delay, 58, decay, gain, pan)
+                note(167.5 + delay, 148, decay * .58, gain * .41, pan)
+            for i in range(15):
+                note(168.45 + .33 * i, 371 + i % 4 * 211, .052 + (i % 3) * .038,
+                     .033 * (1 - i / 18), (i % 3 - 1) * .42)
+            note(179.25, 294, .16, .093)
+            stereo *= (1 - ramp(179.72, 180))[:, None]
+            encoder.stdin.write((np.clip(stereo, -1, 1) * 32767).astype("<i2").tobytes())
+        encoder.stdin.close()
+        if encoder.wait():
+            raise RuntimeError("FFmpeg could not encode the soundtrack")
 
 
 if __name__ == "__main__":
