@@ -5,4 +5,4 @@ pluginManagement {
     }
 }
 
-rootProject.name = 'mod-base-forge'
+rootProject.name = 'copper-orbit'

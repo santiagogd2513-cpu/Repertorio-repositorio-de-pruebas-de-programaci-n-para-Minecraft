@@ -5,7 +5,7 @@ license = "All rights reserved"
 [[mods]]
 modId = "modbase"
 version = "0.2.0"
-displayName = "Amanecer orbital"
+displayName = "Copper Orbit"
 description = "Sistema cinematográfico orbital para Minecraft Java 1.20.1."
 
 [[dependencies.modbase]]
