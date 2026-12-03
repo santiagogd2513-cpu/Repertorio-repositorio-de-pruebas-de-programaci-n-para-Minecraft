@@ -211,15 +211,30 @@ def soundtrack():
                 motion = tone(84 + i * 6, 1.07 * tone(.58 + i * .08))
                 add(whoosh * (.041 * motion + .065 * atmo), (i % 3 - 1) * .48)
             note(120.02, 342, .66, .11, .32)
-            add(window(157, 169, 4, 2) * atmo * .12)
-            add(window(165, 180, .4, 1.8) * atmo * .03, .19)
-            for delay, decay, gain, pan in ((0, 1.15, .19, 0), (.34, .95, .1, -.59),
-                                           (.67, 1.4, .068, .62), (1.1, .82, .045, -.38)):
+            if start >= 145:
+                rng = np.random.default_rng(890 + start)
+                indices = np.arange(time.size)
+                grit = rng.normal(0, 1, time.size)
+                bands = np.arange(0, time.size, 42)
+                wind = np.interp(indices, bands, rng.normal(0, .66, len(bands)))
+                block_edge = window(start, start + 5, .006, .006)
+                reentry = window(148, 167.5, 7, .22)
+                flutter = .63 + .37 * tone(3.8, .48 * tone(.37))
+                add(reentry * block_edge * (.052 * grit + .091 * wind) * flutter, -.22)
+                add(window(157, 167.43, 4, .45) * (atmo * .084 + tone(73, .9 * tone(2.3)) * .062))
+                tau = np.maximum(0, time - 167.5)
+                shock = ramp(167.5, 167.522) * np.exp(-tau * 3.4)
+                sweep = np.sin(2 * np.pi * (49 * tau + 2.9 * np.log1p(39 * tau)))
+                add(shock * (.47 * sweep + .26 * wind + .16 * grit) * block_edge)
+                after = ramp(167.64, 167.95) * np.exp(-np.maximum(0, time - 167.64) * .53)
+                add(after * (.15 * wind + .053 * grit + .099 * atmo) * block_edge, .19)
+            for delay, decay, gain, pan in ((0, 1.2, .24, 0), (.39, 1.05, .13, -.59),
+                                           (.82, 1.6, .10, .62), (1.42, 1.10, .063, -.38)):
                 note(167.5 + delay, 58, decay, gain, pan)
-                note(167.5 + delay, 148, decay * .58, gain * .41, pan)
-            for i in range(15):
-                note(168.45 + .33 * i, 371 + i % 4 * 211, .052 + (i % 3) * .038,
-                     .033 * (1 - i / 18), (i % 3 - 1) * .42)
+                note(167.5 + delay, 154, decay * .58, gain * .45, pan)
+            for i in range(31):
+                note(168.27 + .22 * i, 228 + i % 5 * 173, .070 + (i % 3) * .041,
+                     .052 * (1 - i / 38), (i % 3 - 1) * .51)
             note(179.25, 294, .16, .093)
             stereo *= (1 - ramp(179.72, 180))[:, None]
             encoder.stdin.write((np.clip(stereo, -1, 1) * 32767).astype("<i2").tobytes())

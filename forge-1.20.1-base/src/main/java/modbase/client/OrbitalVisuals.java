@@ -46,32 +46,107 @@ final class OrbitalVisuals {
             ring(buffer, matrix, origin, tangent, bitangent, 0.0, 0.046, 0xFFFF8879, 0);
             int glow = seconds < 0 ? 0x24FF260D : 0x40FF260D;
             ring(buffer, matrix, origin, tangent, bitangent, 0.06, 0.19, glow, 0);
+            if (seconds >= OrbitalClient.ORBIT_END) {
+                entry(buffer, matrix, origin, OrbitalClient.IMPACT - seconds);
+            }
         } else {
-            impact(buffer, matrix, origin, normal, tangent, bitangent, seconds - OrbitalClient.IMPACT);
+            impact(buffer, matrix, origin, seconds - OrbitalClient.IMPACT);
         }
 
-        BufferUploader.drawWithShader(buffer.end());
+        var rendered = buffer.endOrDiscardIfEmpty();
+        if (rendered != null) {
+            BufferUploader.drawWithShader(rendered);
+        }
         RenderSystem.depthMask(true);
         RenderSystem.enableCull();
         RenderSystem.disableBlend();
     }
 
-    private static void impact(BufferBuilder buffer, Matrix4f matrix, Vec3 origin, Vec3 normal,
-                               Vec3 tangent, Vec3 bitangent, double age) {
-        double beam = 1 - OrbitalClient.smooth(age / 3.4);
-        if (beam > 0) {
-            Vec3 bottom = origin.add(normal.scale(0.015));
-            Vec3 top = bottom.add(0.65, 72, -0.45);
-            cylinder(buffer, matrix, bottom, top, 0.64 * beam, color(0x38A8FF, 81 * beam));
-            cylinder(buffer, matrix, bottom, top, 0.24 * beam, color(0x83DEFF, 155 * beam));
-            cylinder(buffer, matrix, bottom, top, 0.075 * beam, color(0xEAFDFF, 237 * beam));
-        }
+    private static void entry(BufferBuilder buffer, Matrix4f matrix, Vec3 target, double remaining) {
+        double height = 72 * Math.pow(remaining / (OrbitalClient.IMPACT - OrbitalClient.ORBIT_END), 1.32);
+        Vec3 offset = new Vec3(height * -0.24, height, height * 0.12);
+        Vec3 nose = target.add(offset);
+        Vec3 tail = nose.add(-6, 26, 3);
+        cylinder(buffer, matrix, nose, tail, 2.9, color(0xFF5D17, 45));
+        cylinder(buffer, matrix, nose, tail, 1.46, color(0xFF931D, 102));
+        cylinder(buffer, matrix, nose, tail, 0.57, color(0xFDE2A5, 184));
+        globe(buffer, matrix, nose.add(0, 0.82, 0), 1.09, 1.7, color(0x443643, 242));
+        globe(buffer, matrix, nose, 0.83, 1.26, color(0xFFF1C2, 235));
+    }
 
-        double cooling = Math.exp(-age * 0.34);
-        int heat = color(age < 0.7 ? 0xE8F8ED : 0xF9A355, 204 * cooling);
-        Vec3 raised = origin.add(normal.scale(0.004));
-        ring(buffer, matrix, raised, tangent, bitangent, 0.30, 0.65, heat, 0.08);
-        ring(buffer, matrix, origin, tangent, bitangent, 0.69, 0.83, color(0xCC7342, 115 * cooling), 0.09);
+    private static void impact(BufferBuilder buffer, Matrix4f matrix, Vec3 origin, double age) {
+        Vec3 x = new Vec3(1, 0, 0);
+        Vec3 z = new Vec3(0, 0, 1);
+        if (age < 2.2) {
+            double radius = 2.0 + 13 * OrbitalClient.smooth(age / 1.6);
+            double opacity = 1 - OrbitalClient.smooth(age / 2.2);
+            globe(buffer, matrix, origin.add(0, 1 + 7 * age, 0), radius, radius * .74,
+                    color(0xFF5812, 112 * opacity));
+            globe(buffer, matrix, origin.add(0, 2 + 5 * age, 0), radius * .69, radius * .50,
+                    color(0xFFAA32, 160 * opacity));
+            globe(buffer, matrix, origin.add(0, 2 + 3 * age, 0), radius * .36, radius * .37,
+                    color(0xFFF0BD, 237 * opacity));
+        }
+        if (age < 5.4) {
+            double radius = 2.4 + 49 * (1 - Math.exp(-age * .68));
+            double opacity = 1 - age / 5.4;
+            ring(buffer, matrix, origin.add(0, .9 + age * .16, 0), x, z,
+                    radius - .68, radius + .62, color(0xD39868, 120 * opacity), .54);
+        }
+        if (age < 10.4) {
+            debris(buffer, matrix, origin, x, z, age);
+        }
+    }
+
+    private static void debris(BufferBuilder buffer, Matrix4f matrix, Vec3 origin, Vec3 x, Vec3 z, double age) {
+        for (int i = 0; i < 50; i++) {
+            double elapsed = age - (i % 10) * .09;
+            if (elapsed <= 0) {
+                continue;
+            }
+            double angle = i * 2.39996;
+            double speed = 2.2 + (i % 9) * .54;
+            double distance = speed * elapsed;
+            double height = elapsed * (4.5 + (i % 7) * 1.15) - elapsed * elapsed * 1.05;
+            if (height > -6 && elapsed < 6) {
+                Vec3 point = origin.add(Math.cos(angle) * distance, height + .8, Math.sin(angle) * distance);
+                Vec3 a = x.scale(.21 + i % 3 * .08);
+                Vec3 b = z.scale(.23 + i % 4 * .08);
+                int ember = color(i % 4 == 0 ? 0xFBE09C : 0xCC6740, 212 * (1 - elapsed / 6));
+                quad(buffer, matrix, point.subtract(a), point.add(0, .23, 0), point.add(a), point.add(0, -.4, 0), ember);
+                quad(buffer, matrix, point.subtract(b), point.add(0, .23, 0), point.add(b), point.add(0, -.4, 0), ember);
+            }
+        }
+        double haze = OrbitalClient.smooth(age / .95) * (1 - OrbitalClient.smooth(age / 10.4));
+        for (int i = 0; i < 10; i++) {
+            double angle = i * TURN / 10;
+            double spread = 4 + age * (1.1 + (i % 3) * .42);
+            Vec3 cloud = origin.add(Math.cos(angle) * spread * .8, 2 + age * (1.25 + i % 3 * .3),
+                    Math.sin(angle) * spread * .8);
+            globe(buffer, matrix, cloud, 2.6 + age * .52, 1.6 + age * .48,
+                    color(i % 3 == 0 ? 0x594444 : 0x806652, 23 * haze));
+        }
+    }
+
+    private static void globe(BufferBuilder buffer, Matrix4f matrix, Vec3 center, double radius,
+                              double height, int rgba) {
+        for (int tier = 0; tier < 5; tier++) {
+            double a = Math.PI * tier / 5;
+            double b = Math.PI * (tier + 1) / 5;
+            for (int i = 0; i < 12; i++) {
+                double first = TURN * i / 12;
+                double next = TURN * (i + 1) / 12;
+                quad(buffer, matrix, sphere(center, radius, height, a, first),
+                        sphere(center, radius, height, b, first),
+                        sphere(center, radius, height, b, next),
+                        sphere(center, radius, height, a, next), rgba);
+            }
+        }
+    }
+
+    private static Vec3 sphere(Vec3 center, double radius, double height, double latitude, double angle) {
+        double band = radius * Math.sin(latitude);
+        return center.add(band * Math.cos(angle), height * Math.cos(latitude), band * Math.sin(angle));
     }
 
     private static void cylinder(BufferBuilder buffer, Matrix4f matrix, Vec3 bottom, Vec3 top,
@@ -123,8 +198,8 @@ final class OrbitalVisuals {
             OrbitScene.render(gui, seconds);
         }
         double elapsed = seconds - OrbitalClient.IMPACT;
-        if (elapsed >= 0 && elapsed < 3.4) {
-            int veil = color(0xA9DEFF, 26 * (1 - OrbitalClient.smooth(elapsed / 3.4)));
+        if (elapsed >= 0 && elapsed < 2.3) {
+            int veil = color(0xFFDDB2, 115 * Math.exp(-elapsed * 5.4));
             gui.fill(0, 0, width, height, veil);
         }
         double transition = Math.max(fadeAt(seconds, OrbitalClient.ORBIT_START), fadeAt(seconds, OrbitalClient.ORBIT_END));

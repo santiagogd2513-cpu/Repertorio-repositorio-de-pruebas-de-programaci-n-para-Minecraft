@@ -1,5 +1,7 @@
 package modbase;
 
+import modbase.impact.ImpactNetwork;
+
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraftforge.event.BuildCreativeModeTabContentsEvent;
@@ -19,6 +21,7 @@ public final class ModBase {
     public ModBase() {
         var bus = FMLJavaModLoadingContext.get().getModEventBus();
         ITEMS.register(bus);
+        ImpactNetwork.register();
         bus.addListener(this::addCreativeItems);
     }
 

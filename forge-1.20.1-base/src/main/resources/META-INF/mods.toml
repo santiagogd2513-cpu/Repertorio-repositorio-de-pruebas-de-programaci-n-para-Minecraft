@@ -4,7 +4,7 @@ license = "All rights reserved"
 
 [[mods]]
 modId = "modbase"
-version = "0.3.0"
+version = "0.4.0"
 displayName = "Copper Orbit"
 description = "Sistema cinematográfico orbital para Minecraft Java 1.20.1."
 

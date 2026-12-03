@@ -3,5 +3,9 @@
   "hud.modbase.aim": "Aim at a surface",
   "hud.modbase.lock": "Right-click to lock target",
   "hud.modbase.abort": "ESC · Skip cinematic",
-  "hud.modbase.title": "ORBITAL DAWN"
+  "hud.modbase.title": "ORBITAL DAWN",
+  "hud.modbase.impact.warning": "Destroys terrain and bedrock",
+  "hud.modbase.impact.permission": "Only the world owner or a server operator can launch an orbital impact.",
+  "hud.modbase.impact.invalid": "Orbital impact requires a visible, loaded target.",
+  "hud.modbase.impact.busy": "An orbital impact is already in progress."
 }

@@ -14,6 +14,7 @@ import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 
 import java.util.ArrayList;
@@ -109,11 +110,16 @@ final class OrbitScene {
 
         BufferBuilder buffer = Tesselator.getInstance().getBuilder();
         var matrix = gui.pose().last().pose();
-        double swing = Math.sin(time * 0.14);
-        double x = width * (0.71 + 0.15 * swing);
-        double y = height * (0.74 - 0.27 * dive);
-        var head = new Vec3(x, y, 0);
-        var tail = new Vec3(-width * 0.28, height * (0.10 + swing * 0.12), 0);
+        double swing = Math.sin(time * 0.15);
+        double cut = progress < .28 ? 0 : (progress < .68 ? 1 : 2);
+        double x = width * (0.64 + 0.12 * swing - .075 * cut);
+        double y = height * (0.39 + 0.25 * dive + 0.05 * Math.sin(time * 0.23));
+        Vec3 body = new Vec3(x, y, 0);
+        Vec3 axis = new Vec3(1, .17 + .80 * dive, 0).normalize();
+        Vec3 side = new Vec3(-axis.y, axis.x, 0);
+        double span = height * (.037 + .040 * dive) * (1 + .17 * cut);
+        double heat = OrbitalClient.smooth((progress - .28) / .56);
+        Vec3 nose = body.add(axis.scale(span * 1.8));
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
         RenderSystem.disableDepthTest();
@@ -121,11 +127,35 @@ final class OrbitScene {
         RenderSystem.setShader(GameRenderer::getPositionColorShader);
         buffer.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
         for (int band = 0; band < 6; band++) {
-            double r = (7 - band) * (0.7 + dive * 1.5);
-            int color = OrbitalVisuals.color(band > 3 ? 0xD9F9FF : 0x3FA7FF, 25 + band * 15);
-            OrbitalVisuals.vertex(buffer, matrix, tail.add(0, -r * 3, 0), color);
-            OrbitalVisuals.vertex(buffer, matrix, tail.add(0, r * 3, 0), color);
-            OrbitalVisuals.vertex(buffer, matrix, head, color);
+            double radius = span * (1.26 - band * .16);
+            double length = span * (12 - band * 1.26) * (.55 + heat * 1.70);
+            Vec3 tail = body.subtract(axis.scale(length));
+            int trail = heat > .42 ? (band > 3 ? 0xFFF0B2 : 0xF97426) : 0x69C8FF;
+            triangle(buffer, matrix, tail, body.add(side.scale(radius)), nose,
+                    OrbitalVisuals.color(trail, 26 + band * 15));
+            triangle(buffer, matrix, tail, nose, body.subtract(side.scale(radius)),
+                    OrbitalVisuals.color(trail, 22 + band * 14));
+        }
+
+        Vec3 spine = body.subtract(axis.scale(span * .45));
+        Vec3 rear = body.subtract(axis.scale(span * 1.4));
+        Vec3 port = spine.add(side.scale(span * .58));
+        Vec3 starboard = spine.subtract(side.scale(span * .65));
+        Vec3 keel = body.add(axis.scale(span * .18)).subtract(side.scale(span * .12));
+        triangle(buffer, matrix, rear, port, keel, 0xFF919BA6);
+        triangle(buffer, matrix, port, nose, keel, 0xFFC3CBD2);
+        triangle(buffer, matrix, rear, keel, starboard, 0xFF313947);
+        triangle(buffer, matrix, starboard, keel, nose, 0xFF5A5356);
+        triangle(buffer, matrix, rear, spine.add(side.scale(span * .80)), port, 0xFFC6814C);
+        triangle(buffer, matrix, nose, keel, nose.subtract(axis.scale(span * .72)).add(side.scale(span * .18)),
+                OrbitalVisuals.color(0xFFB362, 58 + 170 * heat));
+        for (int spark = 0; spark < 23; spark++) {
+            double trail = (time * (1.3 + spark % 6 * .14) + spark * .73) % 1;
+            Vec3 tip = spine.subtract(axis.scale(trail * span * (4.8 + spark % 7)))
+                    .add(side.scale(Math.sin(spark * 2.39996) * span * (.64 + trail * 2.9)));
+            triangle(buffer, matrix, tip, tip.subtract(axis.scale(span * .69)),
+                    tip.add(side.scale(span * .049)),
+                    OrbitalVisuals.color(0xFFCE7B, 165 * heat * (1 - trail)));
         }
         BufferUploader.drawWithShader(buffer.end());
         RenderSystem.enableCull();
@@ -138,6 +168,12 @@ final class OrbitScene {
             gui.fillGradient(0, 0, width, height, OrbitalVisuals.color(0x34577A, atmosphere * 86),
                     OrbitalVisuals.color(0x93B6CF, atmosphere * 135));
         }
+    }
+
+    private static void triangle(BufferBuilder buffer, Matrix4f matrix, Vec3 a, Vec3 b, Vec3 c, int color) {
+        OrbitalVisuals.vertex(buffer, matrix, a, color);
+        OrbitalVisuals.vertex(buffer, matrix, b, color);
+        OrbitalVisuals.vertex(buffer, matrix, c, color);
     }
 
     private static void drawShip(GuiGraphics gui, List<Panel> mesh, Shot shot, double t, float[] tilts) {

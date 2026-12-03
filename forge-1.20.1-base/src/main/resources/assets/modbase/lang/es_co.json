@@ -3,5 +3,9 @@
   "hud.modbase.aim": "Apunta a una superficie",
   "hud.modbase.lock": "Clic derecho para fijar el objetivo",
   "hud.modbase.abort": "ESC · Saltar cinemática",
-  "hud.modbase.title": "AMANECER ORBITAL"
+  "hud.modbase.title": "AMANECER ORBITAL",
+  "hud.modbase.impact.warning": "Destruye el terreno y la roca madre",
+  "hud.modbase.impact.permission": "Solo el dueño de la partida o un operador puede lanzar el impacto orbital.",
+  "hud.modbase.impact.invalid": "El impacto orbital requiere un objetivo visible y cargado.",
+  "hud.modbase.impact.busy": "Ya hay un impacto orbital en curso."
 }

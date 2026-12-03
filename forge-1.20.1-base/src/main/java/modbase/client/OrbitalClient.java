@@ -1,9 +1,13 @@
 package modbase.client;
 
 import modbase.ModBase;
+import modbase.impact.ImpactNetwork;
+import modbase.impact.OrbitalImpact;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.PauseScreen;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -34,16 +38,16 @@ import net.minecraftforge.fml.common.Mod;
 public final class OrbitalClient {
     private static final Minecraft MC = Minecraft.getInstance();
     private static final ResourceLocation SCORE = new ResourceLocation(ModBase.ID, "orbital_dawn");
-    private static final double RANGE = 96.0;
     static final double ORBIT_START = 0.65;
     static final double DESCENT = 120.0;
     static final double ORBIT_END = 165.0;
-    static final double IMPACT = 167.5;
+    static final double IMPACT = OrbitalImpact.IMPACT_SECONDS;
     static final double RETURN = 176.0;
     static final double END = 180.0;
 
     private static BlockHitResult aim;
     private static Sequence active;
+    private static RequestedLaunch requested;
 
     private OrbitalClient() {}
 
@@ -62,10 +66,28 @@ public final class OrbitalClient {
         event.setSwingHand(false);
         event.setCanceled(true);
         BlockHitResult hit = findAim();
-        if (hit != null) {
-            active = new Sequence(hit);
-            active.begin();
+        if (hit != null && requested == null && MC.level != null) {
+            long id = System.nanoTime();
+            requested = new RequestedLaunch(id, MC.player, MC.level, hit);
+            ImpactNetwork.launch(id, hit.getLocation());
         }
+    }
+
+    public static void confirmLaunch(long id, boolean accepted) {
+        if (requested == null || requested.id != id) {
+            return;
+        }
+        RequestedLaunch launch = requested;
+        requested = null;
+        if (!accepted) {
+            return;
+        }
+        if (MC.player != launch.player || MC.level != launch.level || MC.screen != null) {
+            cancel(id);
+            return;
+        }
+        active = new Sequence(launch.hit, id);
+        active.begin();
     }
 
     @SubscribeEvent
@@ -74,6 +96,11 @@ public final class OrbitalClient {
             return;
         }
 
+        if (requested != null && (MC.level != requested.level || MC.player != requested.player
+                || System.nanoTime() - requested.id > 5_000_000_000L)) {
+            cancel(requested.id);
+            requested = null;
+        }
         if (active != null) {
             if (MC.player != active.owner || MC.level != active.level || !active.owner.isAlive()
                     || active.seconds() >= END) {
@@ -99,6 +126,10 @@ public final class OrbitalClient {
 
     @SubscribeEvent
     public static void screen(ScreenEvent.Opening event) {
+        if (requested != null) {
+            cancel(requested.id);
+            requested = null;
+        }
         if (active != null) {
             boolean skip = event.getNewScreen() instanceof PauseScreen;
             stop();
@@ -141,6 +172,10 @@ public final class OrbitalClient {
                 String key = aim == null ? "hud.modbase.aim" : "hud.modbase.lock";
                 gui.drawCenteredString(MC.font, Component.translatable(key), gui.guiWidth() / 2,
                         gui.guiHeight() / 2 + 13, aim == null ? 0xBFC9CC : 0xFF665E);
+                if (aim != null) {
+                    gui.drawCenteredString(MC.font, Component.translatable("hud.modbase.impact.warning"),
+                            gui.guiWidth() / 2, gui.guiHeight() / 2 + 25, 0xFFC088);
+                }
             }
             return;
         }
@@ -167,6 +202,19 @@ public final class OrbitalClient {
         }
     }
 
+    @SubscribeEvent
+    public static void shake(ViewportEvent.ComputeCameraAngles event) {
+        if (active == null) {
+            return;
+        }
+        double elapsed = active.seconds() - IMPACT;
+        if (elapsed >= 0 && elapsed < 2.0) {
+            double intensity = 1.7 * Math.exp(-elapsed * 3);
+            event.setRoll(event.getRoll() + (float) (Math.sin(elapsed * 39) * intensity));
+            event.setPitch(event.getPitch() + (float) (Math.sin(elapsed * 51) * intensity * 0.52));
+        }
+    }
+
     private static boolean holdingController() {
         return MC.player != null && (MC.player.getMainHandItem().is(ModBase.CONTROLLER.get())
                 || MC.player.getOffhandItem().is(ModBase.CONTROLLER.get()));
@@ -177,7 +225,7 @@ public final class OrbitalClient {
             return null;
         }
         Vec3 eye = MC.player.getEyePosition();
-        Vec3 end = eye.add(MC.player.getViewVector(1).scale(RANGE));
+        Vec3 end = eye.add(MC.player.getViewVector(1).scale(OrbitalImpact.RANGE));
         BlockHitResult hit = MC.level.clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE,
                 ClipContext.Fluid.NONE, MC.player));
         return hit.getType() == HitResult.Type.BLOCK && MC.level.hasChunkAt(hit.getBlockPos()) ? hit : null;
@@ -187,6 +235,9 @@ public final class OrbitalClient {
         Sequence previous = active;
         active = null;
         aim = null;
+        if (previous.seconds() < IMPACT) {
+            cancel(previous.id);
+        }
         if (MC.getCameraEntity() == previous.camera) {
             MC.setCameraEntity(MC.player == previous.owner ? previous.previousCamera : MC.player);
         }
@@ -195,19 +246,28 @@ public final class OrbitalClient {
         MC.getSoundManager().stop(previous.sound);
     }
 
+    private static void cancel(long id) {
+        if (MC.getConnection() != null) {
+            ImpactNetwork.cancel(id);
+        }
+    }
+
+    private record RequestedLaunch(long id, LocalPlayer player, ClientLevel level, BlockHitResult hit) {}
+
     static double smooth(double value) {
         double x = Mth.clamp(value, 0, 1);
         return x * x * (3 - 2 * x);
     }
 
     private static final class Sequence {
-        final net.minecraft.client.player.LocalPlayer owner = MC.player;
-        final net.minecraft.client.multiplayer.ClientLevel level = MC.level;
+        final LocalPlayer owner = MC.player;
+        final ClientLevel level = MC.level;
         final Entity previousCamera = MC.getCameraEntity();
         final CameraType previousType = MC.options.getCameraType();
         final boolean hudWasHidden = MC.options.hideGui;
         final SimpleSoundInstance sound = SimpleSoundInstance.forUI(SoundEvent.createVariableRangeEvent(SCORE), 1f, 1f);
         final BlockHitResult hit;
+        final long id;
         final ArmorStand camera;
         final Vec3 launchEye;
         final Vec3 target;
@@ -217,8 +277,9 @@ public final class OrbitalClient {
         private int currentShot = -1;
         private Vec3 lastGroundPosition;
 
-        Sequence(BlockHitResult hit) {
+        Sequence(BlockHitResult hit, long id) {
             this.hit = hit;
+            this.id = id;
             launchEye = owner.getEyePosition();
             target = hit.getLocation().add(Vec3.atLowerCornerOf(hit.getDirection().getNormal()).scale(0.25));
             Vec3 horizontal = new Vec3(launchEye.x - target.x, 0, launchEye.z - target.z).normalize();
@@ -254,9 +315,11 @@ public final class OrbitalClient {
                 // Set up the ground view while the descent scene still covers the world.
                 shot = 1;
                 double t = smooth((time - ORBIT_END) / (RETURN - ORBIT_END));
-                focus = target;
-                Vec3 desired = target.add(approach.scale(Mth.lerp(t, 12, 5)))
-                        .add(cross.scale(Mth.lerp(t, 6, -4))).add(0, Mth.lerp(t, 5, 2.1), 0);
+                double arrival = smooth((time - ORBIT_END) / (IMPACT - ORBIT_END));
+                double reveal = smooth((time - IMPACT) / (RETURN - IMPACT));
+                focus = target.add(0, Mth.lerp(arrival, 34, 0) - reveal * 13, 0);
+                Vec3 desired = target.add(approach.scale(Mth.lerp(t, 24, 48)))
+                        .add(cross.scale(Mth.lerp(t, 8, -11))).add(0, Mth.lerp(t, 9, 31), 0);
                 position = visibleGroundPosition(desired);
                 lastGroundPosition = position;
             } else {
@@ -289,6 +352,10 @@ public final class OrbitalClient {
                 return eye;
             }
             Vec3 direction = desired.subtract(target);
+            double viewRadius = Math.max(16, MC.options.getEffectiveRenderDistance() * 16 - 8);
+            if (direction.lengthSqr() > viewRadius * viewRadius) {
+                direction = direction.normalize().scale(viewRadius);
+            }
             for (double scale : new double[]{1.0, 0.72, 0.48, 0.30}) {
                 Vec3 position = safePosition(target, target.add(direction.scale(scale)));
                 if (position.distanceToSqr(target) > 1.0 && loadedLine(target, position)) {
